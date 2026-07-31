@@ -1,0 +1,3648 @@
+packages/
+└── core/
+    ├── package.json
+    ├── tsconfig.json
+    ├── vitest.config.ts
+    ├── README.md
+    └── src/
+        ├── common/
+        │     Result.ts
+        │     Option.ts
+        │     Either.ts
+        └── index.ts
+{
+  "name": "@novelforge/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4",
+    "@types/node": "^24.3.0"
+  }
+}
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": "./dist",
+    "composite": true
+  },
+  "include": [
+    "src"
+  ]
+}
+import { defineConfig } from 'vitest/config';
+
+export default defineConfig({
+  test: {
+    globals: true,
+    environment: 'node',
+    coverage: {
+      reporter: ['text', 'html'],
+      reportsDirectory: './coverage'
+    }
+  }
+});
+# @novelforge/core
+
+Core Domain primitives used throughout NovelForge.
+
+## Includes
+
+- Result
+- Option
+- Either
+- Guard
+- DomainError
+- UniqueEntityId
+- Entity
+- ValueObject
+- AggregateRoot
+export class Result<T, E = Error> {
+  private constructor(
+    private readonly _isSuccess: boolean,
+    private readonly _value?: T,
+    private readonly _error?: E
+  ) {}
+
+  public static ok<T>(value: T): Result<T> {
+    return new Result<T>(true, value);
+  }
+
+  public static fail<E>(error: E): Result<never, E> {
+    return new Result<never, E>(false, undefined, error);
+  }
+
+  public get isSuccess(): boolean {
+    return this._isSuccess;
+  }
+
+  public get isFailure(): boolean {
+    return !this._isSuccess;
+  }
+
+  public get value(): T {
+    if (!this._isSuccess) {
+      throw new Error('Cannot access value of failed Result.');
+    }
+
+    return this._value as T;
+  }
+
+  public get error(): E {
+    if (this._isSuccess) {
+      throw new Error('Cannot access error of successful Result.');
+    }
+
+    return this._error as E;
+  }
+
+  public map<U>(mapper: (value: T) => U): Result<U, E> {
+    if (this.isFailure) {
+      return Result.fail(this.error);
+    }
+
+    return Result.ok(mapper(this.value));
+  }
+
+  public bind<U>(mapper: (value: T) => Result<U, E>): Result<U, E> {
+    if (this.isFailure) {
+      return Result.fail(this.error);
+    }
+
+    return mapper(this.value);
+  }
+
+  public match<U>(
+    success: (value: T) => U,
+    failure: (error: E) => U
+  ): U {
+    return this.isSuccess
+      ? success(this.value)
+      : failure(this.error);
+  }
+}
+export class Option<T> {
+  private constructor(
+    private readonly value?: T
+  ) {}
+
+  public static some<T>(value: T): Option<T> {
+    return new Option(value);
+  }
+
+  public static none<T>(): Option<T> {
+    return new Option<T>();
+  }
+
+  public get isSome(): boolean {
+    return this.value !== undefined && this.value !== null;
+  }
+
+  public get isNone(): boolean {
+    return !this.isSome;
+  }
+
+  public unwrap(): T {
+    if (this.isNone) {
+      throw new Error('Cannot unwrap None.');
+    }
+
+    return this.value as T;
+  }
+
+  public unwrapOr(defaultValue: T): T {
+    return this.isSome
+      ? (this.value as T)
+      : defaultValue;
+  }
+
+  public map<U>(mapper: (value: T) => U): Option<U> {
+    if (this.isNone) {
+      return Option.none<U>();
+    }
+
+    return Option.some(mapper(this.unwrap()));
+  }
+}
+export class Either<L, R> {
+  private constructor(
+    private readonly leftValue?: L,
+    private readonly rightValue?: R
+  ) {}
+
+  public static left<L, R>(value: L): Either<L, R> {
+    return new Either(value);
+  }
+
+  public static right<L, R>(value: R): Either<L, R> {
+    return new Either(undefined, value);
+  }
+
+  public get isLeft(): boolean {
+    return this.leftValue !== undefined;
+  }
+
+  public get isRight(): boolean {
+    return this.rightValue !== undefined;
+  }
+
+  public get left(): L {
+    if (!this.isLeft) {
+      throw new Error('Either does not contain Left.');
+    }
+
+    return this.leftValue as L;
+  }
+
+  public get right(): R {
+    if (!this.isRight) {
+      throw new Error('Either does not contain Right.');
+    }
+
+    return this.rightValue as R;
+  }
+
+  public match<T>(
+    left: (value: L) => T,
+    right: (value: R) => T
+  ): T {
+    return this.isLeft
+      ? left(this.left)
+      : right(this.right);
+  }
+}
+export * from './common/Result';
+export * from './common/Option';
+export * from './common/Either';
+packages/
+└── core/
+    └── src/
+        ├── common/
+        │   ├── Guard.ts
+        │   └── DomainError.ts
+        └── identity/
+            └── UniqueEntityId.ts
+
+packages/core/src/common/Guard.ts
+export interface GuardResult {
+  readonly succeeded: boolean;
+  readonly message?: string;
+}
+
+export final class Guard {
+  private constructor() {}
+
+  public static againstNullOrUndefined(
+    value: unknown,
+    argumentName: string,
+  ): GuardResult {
+    if (value === null || value === undefined) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be null or undefined.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstUndefined(
+    value: unknown,
+    argumentName: string,
+  ): GuardResult {
+    if (value === undefined) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be undefined.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstNull(
+    value: unknown,
+    argumentName: string,
+  ): GuardResult {
+    if (value === null) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be null.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstEmptyString(
+    value: string,
+    argumentName: string,
+  ): GuardResult {
+    if (value.trim().length === 0) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be empty.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstWhitespace(
+    value: string,
+    argumentName: string,
+  ): GuardResult {
+    if (value.trim() !== value || value.length === 0) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot contain leading/trailing whitespace.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstEmptyArray<T>(
+    value: readonly T[],
+    argumentName: string,
+  ): GuardResult {
+    if (value.length === 0) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be empty.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstNegative(
+    value: number,
+    argumentName: string,
+  ): GuardResult {
+    if (value < 0) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be negative.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstZero(
+    value: number,
+    argumentName: string,
+  ): GuardResult {
+    if (value === 0) {
+      return {
+        succeeded: false,
+        message: `${argumentName} cannot be zero.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstNegativeOrZero(
+    value: number,
+    argumentName: string,
+  ): GuardResult {
+    if (value <= 0) {
+      return {
+        succeeded: false,
+        message: `${argumentName} must be greater than zero.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static againstOutOfRange(
+    value: number,
+    minimum: number,
+    maximum: number,
+    argumentName: string,
+  ): GuardResult {
+    if (value < minimum || value > maximum) {
+      return {
+        succeeded: false,
+        message: `${argumentName} must be between ${minimum} and ${maximum}.`,
+      };
+    }
+
+    return { succeeded: true };
+  }
+
+  public static combine(results: readonly GuardResult[]): GuardResult {
+    for (const result of results) {
+      if (!result.succeeded) {
+        return result;
+      }
+    }
+
+    return { succeeded: true };
+  }
+}
+
+packages/core/src/common/DomainError.ts
+export class DomainError extends Error {
+  public readonly code: string;
+  public readonly timestamp: Date;
+  public readonly details?: unknown;
+
+  constructor(
+    code: string,
+    message: string,
+    details?: unknown,
+  ) {
+    super(message);
+
+    this.name = this.constructor.name;
+    this.code = code;
+    this.details = details;
+    this.timestamp = new Date();
+
+    Object.setPrototypeOf(this, new.target.prototype);
+
+    Error.captureStackTrace?.(this, this.constructor);
+  }
+
+  public toJSON() {
+    return {
+      name: this.name,
+      code: this.code,
+      message: this.message,
+      timestamp: this.timestamp.toISOString(),
+      details: this.details,
+    };
+  }
+}
+
+packages/core/src/identity/UniqueEntityId.ts
+import { randomUUID } from 'node:crypto';
+
+export class UniqueEntityId {
+  private readonly value: string;
+
+  constructor(value?: string) {
+    this.value = value ?? randomUUID();
+  }
+
+  public static create(value?: string): UniqueEntityId {
+    return new UniqueEntityId(value);
+  }
+
+  public static fromString(value: string): UniqueEntityId {
+    return new UniqueEntityId(value);
+  }
+
+  public equals(id?: UniqueEntityId): boolean {
+    if (!id) {
+      return false;
+    }
+
+    return this.value === id.value;
+  }
+
+  public toString(): string {
+    return this.value;
+  }
+
+  public toJSON(): string {
+    return this.value;
+  }
+
+  public valueOf(): string {
+    return this.value;
+  }
+}
+export * from './common/Result';
+export * from './common/Option';
+export * from './common/Either';
+export * from './common/Guard';
+export * from './common/DomainError';
+export * from './identity/UniqueEntityId';
+packages/
+└── core/
+    └── src/
+        └── domain/
+            ├── Entity.ts
+            ├── ValueObject.ts
+            └── AggregateRoot.ts
+
+packages/core/src/domain/ValueObject.ts
+export type ValueObjectProps = Record<string, unknown>;
+
+export abstract class ValueObject<T extends ValueObjectProps> {
+  protected readonly props: Readonly<T>;
+
+  protected constructor(props: T) {
+    this.props = Object.freeze({ ...props });
+  }
+
+  public equals(other?: ValueObject<T>): boolean {
+    if (!other) {
+      return false;
+    }
+
+    if (this === other) {
+      return true;
+    }
+
+    return this.shallowEqual(this.props, other.props);
+  }
+
+  public toObject(): Readonly<T> {
+    return this.props;
+  }
+
+  protected get<K extends keyof T>(key: K): T[K] {
+    return this.props[key];
+  }
+
+  private shallowEqual(
+    left: Readonly<T>,
+    right: Readonly<T>,
+  ): boolean {
+    const leftKeys = Object.keys(left);
+
+    const rightKeys = Object.keys(right);
+
+    if (leftKeys.length !== rightKeys.length) {
+      return false;
+    }
+
+    for (const key of leftKeys) {
+      if (left[key as keyof T] !== right[key as keyof T]) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+}
+
+packages/core/src/domain/Entity.ts
+import { UniqueEntityId } from '../identity/UniqueEntityId';
+
+export abstract class Entity<TProps> {
+  protected readonly props: TProps;
+
+  protected readonly id: UniqueEntityId;
+
+  protected constructor(
+    props: TProps,
+    id?: UniqueEntityId,
+  ) {
+    this.props = props;
+    this.id = id ?? UniqueEntityId.create();
+  }
+
+  public getId(): UniqueEntityId {
+    return this.id;
+  }
+
+  public equals(
+    object?: Entity<TProps>,
+  ): boolean {
+    if (!object) {
+      return false;
+    }
+
+    if (this === object) {
+      return true;
+    }
+
+    return this.id.equals(object.id);
+  }
+
+  protected get<K extends keyof TProps>(
+    property: K,
+  ): TProps[K] {
+    return this.props[property];
+  }
+
+  protected set<K extends keyof TProps>(
+    property: K,
+    value: TProps[K],
+  ): void {
+    this.props[property] = value;
+  }
+
+  public toJSON(): unknown {
+    return {
+      id: this.id.toString(),
+      ...this.props,
+    };
+  }
+}
+
+packages/core/src/domain/AggregateRoot.ts
+import { Entity } from './Entity';
+import { UniqueEntityId } from '../identity/UniqueEntityId';
+
+export interface DomainEvent {
+  readonly occurredOn: Date;
+  readonly eventName: string;
+}
+
+export abstract class AggregateRoot<
+  TProps,
+> extends Entity<TProps> {
+  private readonly domainEvents: DomainEvent[] = [];
+
+  protected constructor(
+    props: TProps,
+    id?: UniqueEntityId,
+  ) {
+    super(props, id);
+  }
+
+  protected addDomainEvent(
+    event: DomainEvent,
+  ): void {
+    this.domainEvents.push(event);
+  }
+
+  public getDomainEvents(): readonly DomainEvent[] {
+    return [...this.domainEvents];
+  }
+
+  public clearDomainEvents(): void {
+    this.domainEvents.length = 0;
+  }
+
+  public hasDomainEvents(): boolean {
+    return this.domainEvents.length > 0;
+  }
+}
+
+Update packages/core/src/index.ts
+export * from './common/Result';
+export * from './common/Option';
+export * from './common/Either';
+export * from './common/Guard';
+export * from './common/DomainError';
+
+export * from './identity/UniqueEntityId';
+
+export * from './domain/Entity';
+export * from './domain/ValueObject';
+export * from './domain/AggregateRoot';
+packages/
+└── core/
+    ├── src/
+    └── tests/
+        ├── Result.test.ts
+        ├── Option.test.ts
+        ├── Either.test.ts
+        ├── Guard.test.ts
+        ├── UniqueEntityId.test.ts
+        ├── ValueObject.test.ts
+        ├── Entity.test.ts
+        └── AggregateRoot.test.ts
+
+packages/core/tests/Result.test.ts
+import { describe, expect, it } from 'vitest';
+import { Result } from '../src';
+
+describe('Result', () => {
+  it('creates successful results', () => {
+    const result = Result.ok(42);
+
+    expect(result.isSuccess).toBe(true);
+    expect(result.value).toBe(42);
+  });
+
+  it('creates failed results', () => {
+    const result = Result.fail(new Error('boom'));
+
+    expect(result.isFailure).toBe(true);
+    expect(result.error.message).toBe('boom');
+  });
+
+  it('maps successful results', () => {
+    const result = Result.ok(5).map((x) => x * 2);
+
+    expect(result.value).toBe(10);
+  });
+
+  it('binds successful results', () => {
+    const result = Result.ok(5).bind((x) => Result.ok(x + 1));
+
+    expect(result.value).toBe(6);
+  });
+});
+
+packages/core/tests/Option.test.ts
+import { describe, expect, it } from 'vitest';
+import { Option } from '../src';
+
+describe('Option', () => {
+  it('creates Some', () => {
+    const option = Option.some('NovelForge');
+
+    expect(option.isSome).toBe(true);
+    expect(option.unwrap()).toBe('NovelForge');
+  });
+
+  it('creates None', () => {
+    const option = Option.none<string>();
+
+    expect(option.isNone).toBe(true);
+    expect(option.unwrapOr('default')).toBe('default');
+  });
+
+  it('maps values', () => {
+    const option = Option.some(3).map((v) => v * 3);
+
+    expect(option.unwrap()).toBe(9);
+  });
+});
+
+packages/core/tests/Either.test.ts
+import { describe, expect, it } from 'vitest';
+import { Either } from '../src';
+
+describe('Either', () => {
+  it('stores left', () => {
+    const value = Either.left<string, number>('error');
+
+    expect(value.isLeft).toBe(true);
+    expect(value.left).toBe('error');
+  });
+
+  it('stores right', () => {
+    const value = Either.right<string, number>(100);
+
+    expect(value.isRight).toBe(true);
+    expect(value.right).toBe(100);
+  });
+
+  it('matches', () => {
+    const value = Either.right<string, number>(5);
+
+    expect(
+      value.match(
+        () => 0,
+        (n) => n * 2,
+      ),
+    ).toBe(10);
+  });
+});
+
+packages/core/tests/Guard.test.ts
+import { describe, expect, it } from 'vitest';
+import { Guard } from '../src';
+
+describe('Guard', () => {
+  it('rejects null', () => {
+    expect(
+      Guard.againstNull(null, 'value').succeeded,
+    ).toBe(false);
+  });
+
+  it('accepts valid values', () => {
+    expect(
+      Guard.againstNull('hello', 'value').succeeded,
+    ).toBe(true);
+  });
+
+  it('combines results', () => {
+    const result = Guard.combine([
+      Guard.againstNull('x', 'x'),
+      Guard.againstNegative(1, 'number'),
+    ]);
+
+    expect(result.succeeded).toBe(true);
+  });
+});
+
+packages/core/tests/UniqueEntityId.test.ts
+import { describe, expect, it } from 'vitest';
+import { UniqueEntityId } from '../src';
+
+describe('UniqueEntityId', () => {
+  it('creates unique ids', () => {
+    const a = UniqueEntityId.create();
+    const b = UniqueEntityId.create();
+
+    expect(a.equals(b)).toBe(false);
+  });
+
+  it('compares identical ids', () => {
+    const id = UniqueEntityId.create();
+
+    expect(
+      id.equals(
+        UniqueEntityId.fromString(id.toString()),
+      ),
+    ).toBe(true);
+  });
+});
+
+packages/core/tests/ValueObject.test.ts
+import { describe, expect, it } from 'vitest';
+import { ValueObject } from '../src';
+
+class Name extends ValueObject<{ value: string }> {
+  get value(): string {
+    return this.get('value');
+  }
+}
+
+describe('ValueObject', () => {
+  it('compares by value', () => {
+    const a = new Name({ value: 'Alice' });
+    const b = new Name({ value: 'Alice' });
+
+    expect(a.equals(b)).toBe(true);
+  });
+});
+
+packages/core/tests/Entity.test.ts
+import { describe, expect, it } from 'vitest';
+import { Entity, UniqueEntityId } from '../src';
+
+class Book extends Entity<{ title: string }> {}
+
+describe('Entity', () => {
+  it('compares by identity', () => {
+    const id = UniqueEntityId.create();
+
+    const a = new Book({ title: 'A' }, id);
+    const b = new Book({ title: 'B' }, id);
+
+    expect(a.equals(b)).toBe(true);
+  });
+});
+
+packages/core/tests/AggregateRoot.test.ts
+import { describe, expect, it } from 'vitest';
+import { AggregateRoot } from '../src';
+
+class Project extends AggregateRoot<{ name: string }> {
+  publish(): void {
+    this.addDomainEvent({
+      eventName: 'ProjectPublished',
+      occurredOn: new Date(),
+    });
+  }
+}
+
+describe('AggregateRoot', () => {
+  it('tracks domain events', () => {
+    const project = new Project({ name: 'NovelForge' });
+
+    project.publish();
+
+    expect(project.hasDomainEvents()).toBe(true);
+    expect(project.getDomainEvents()).toHaveLength(1);
+
+    project.clearDomainEvents();
+
+    expect(project.hasDomainEvents()).toBe(false);
+  });
+});
+packages/kernel/
+└── src/
+    └── container/
+        ├── ServiceLifetime.ts
+        ├── ServiceIdentifier.ts
+        ├── ServiceDescriptor.ts
+        ├── IServiceCollection.ts
+        ├── IServiceProvider.ts
+        └── index.ts
+
+packages/kernel/src/container/ServiceLifetime.ts
+/**
+ * Defines the lifetime of a registered service.
+ */
+export const enum ServiceLifetime {
+  Singleton = 'Singleton',
+  Scoped = 'Scoped',
+  Transient = 'Transient',
+}
+
+packages/kernel/src/container/ServiceIdentifier.ts
+/**
+ * A strongly typed service identifier.
+ */
+export type Constructor<T> = abstract new (...args: any[]) => T;
+
+export type ServiceIdentifier<T = unknown> =
+  | Constructor<T>
+  | symbol
+  | string;
+
+packages/kernel/src/container/ServiceDescriptor.ts
+import type { ServiceIdentifier, Constructor } from './ServiceIdentifier';
+import { ServiceLifetime } from './ServiceLifetime';
+
+export interface ServiceDescriptor<T = unknown> {
+  readonly service: ServiceIdentifier<T>;
+  readonly implementation?: Constructor<T>;
+  readonly factory?: (provider: unknown) => T;
+  readonly instance?: T;
+  readonly lifetime: ServiceLifetime;
+}
+
+export function createDescriptor<T>(
+  descriptor: ServiceDescriptor<T>,
+): ServiceDescriptor<T> {
+  return Object.freeze(descriptor);
+}
+
+packages/kernel/src/container/IServiceCollection.ts
+import type { ServiceIdentifier, Constructor } from './ServiceIdentifier';
+import type { IServiceProvider } from './IServiceProvider';
+
+export interface IServiceCollection {
+  addSingleton<T>(
+    service: ServiceIdentifier<T>,
+    implementation: Constructor<T>,
+  ): this;
+
+  addSingletonInstance<T>(
+    service: ServiceIdentifier<T>,
+    instance: T,
+  ): this;
+
+  addScoped<T>(
+    service: ServiceIdentifier<T>,
+    implementation: Constructor<T>,
+  ): this;
+
+  addTransient<T>(
+    service: ServiceIdentifier<T>,
+    implementation: Constructor<T>,
+  ): this;
+
+  buildServiceProvider(): IServiceProvider;
+}
+
+packages/kernel/src/container/IServiceProvider.ts
+import type { ServiceIdentifier } from './ServiceIdentifier';
+
+export interface IServiceProvider {
+  get<T>(service: ServiceIdentifier<T>): T;
+
+  tryGet<T>(
+    service: ServiceIdentifier<T>,
+  ): T | undefined;
+
+  createScope(): IServiceProvider;
+
+  dispose(): void;
+}
+
+packages/kernel/src/container/index.ts
+export * from './ServiceLifetime';
+export * from './ServiceIdentifier';
+export * from './ServiceDescriptor';
+export * from './IServiceCollection';
+export * from './IServiceProvider';
+packages/kernel/
+└── src/
+    └── container/
+        ├── ServiceCollection.ts
+        ├── Scope.ts
+        └── errors/
+            └── DuplicateRegistrationError.ts
+
+packages/kernel/src/container/errors/DuplicateRegistrationError.ts
+import { DomainError } from '@novelforge/core';
+
+export class DuplicateRegistrationError extends DomainError {
+  constructor(service: string) {
+    super(
+      'KERNEL_DUPLICATE_REGISTRATION',
+      `Service '${service}' has already been registered.`,
+    );
+  }
+}
+
+packages/kernel/src/container/Scope.ts
+import type { ServiceIdentifier } from './ServiceIdentifier';
+
+export class Scope {
+  private readonly instances = new Map<ServiceIdentifier, unknown>();
+
+  public has<T>(key: ServiceIdentifier<T>): boolean {
+    return this.instances.has(key);
+  }
+
+  public get<T>(key: ServiceIdentifier<T>): T | undefined {
+    return this.instances.get(key) as T | undefined;
+  }
+
+  public set<T>(key: ServiceIdentifier<T>, value: T): void {
+    this.instances.set(key, value);
+  }
+
+  public clear(): void {
+    this.instances.clear();
+  }
+}
+
+packages/kernel/src/container/ServiceCollection.ts
+import { ServiceLifetime } from './ServiceLifetime';
+import type { Constructor, ServiceIdentifier } from './ServiceIdentifier';
+import type { IServiceCollection } from './IServiceCollection';
+import type { IServiceProvider } from './IServiceProvider';
+import {
+  createDescriptor,
+  type ServiceDescriptor,
+} from './ServiceDescriptor';
+import { DuplicateRegistrationError } from './errors/DuplicateRegistrationError';
+import { ServiceProvider } from './ServiceProvider';
+
+export class ServiceCollection implements IServiceCollection {
+  private readonly descriptors = new Map<
+    ServiceIdentifier,
+    ServiceDescriptor
+  >();
+
+  public addSingleton<T>(
+    service: ServiceIdentifier<T>,
+    implementation: Constructor<T>,
+  ): this {
+    return this.register({
+      service,
+      implementation,
+      lifetime: ServiceLifetime.Singleton,
+    });
+  }
+
+  public addSingletonInstance<T>(
+    service: ServiceIdentifier<T>,
+    instance: T,
+  ): this {
+    return this.register({
+      service,
+      instance,
+      lifetime: ServiceLifetime.Singleton,
+    });
+  }
+
+  public addScoped<T>(
+    service: ServiceIdentifier<T>,
+    implementation: Constructor<T>,
+  ): this {
+    return this.register({
+      service,
+      implementation,
+      lifetime: ServiceLifetime.Scoped,
+    });
+  }
+
+  public addTransient<T>(
+    service: ServiceIdentifier<T>,
+    implementation: Constructor<T>,
+  ): this {
+    return this.register({
+      service,
+      implementation,
+      lifetime: ServiceLifetime.Transient,
+    });
+  }
+
+  public addFactory<T>(
+    service: ServiceIdentifier<T>,
+    factory: (provider: IServiceProvider) => T,
+    lifetime: ServiceLifetime = ServiceLifetime.Transient,
+  ): this {
+    return this.register({
+      service,
+      factory,
+      lifetime,
+    });
+  }
+
+  public buildServiceProvider(): IServiceProvider {
+    return new ServiceProvider([...this.descriptors.values()]);
+  }
+
+  public getDescriptors(): readonly ServiceDescriptor[] {
+    return [...this.descriptors.values()];
+  }
+
+  private register<T>(descriptor: ServiceDescriptor<T>): this {
+    if (this.descriptors.has(descriptor.service)) {
+      throw new DuplicateRegistrationError(
+        String(descriptor.service),
+      );
+    }
+
+    this.descriptors.set(
+      descriptor.service,
+      createDescriptor(descriptor),
+    );
+
+    return this;
+  }
+}
+
+Update packages/kernel/src/container/index.ts
+export * from './ServiceLifetime';
+export * from './ServiceIdentifier';
+export * from './ServiceDescriptor';
+export * from './IServiceCollection';
+export * from './IServiceProvider';
+
+export * from './Scope';
+export * from './ServiceCollection';
+
+export * from './errors/DuplicateRegistrationError';
+packages/kernel/
+└── src/
+    └── container/
+        ├── ResolutionContext.ts
+        ├── CircularDependencyDetector.ts
+        ├── Activator.ts
+        ├── errors/
+        │   ├── CircularDependencyError.ts
+        │   └── ServiceNotFoundError.ts
+        └── ServiceProvider.ts
+
+packages/kernel/src/container/errors/CircularDependencyError.ts
+import { DomainError } from '@novelforge/core';
+
+export class CircularDependencyError extends DomainError {
+  constructor(path: readonly string[]) {
+    super(
+      'KERNEL_CIRCULAR_DEPENDENCY',
+      `Circular dependency detected: ${path.join(' -> ')}`,
+      { path },
+    );
+  }
+}
+
+packages/kernel/src/container/errors/ServiceNotFoundError.ts
+import { DomainError } from '@novelforge/core';
+
+export class ServiceNotFoundError extends DomainError {
+  constructor(service: string) {
+    super(
+      'KERNEL_SERVICE_NOT_FOUND',
+      `Service '${service}' is not registered.`,
+    );
+  }
+}
+
+packages/kernel/src/container/ResolutionContext.ts
+import type { ServiceIdentifier } from './ServiceIdentifier';
+
+export class ResolutionContext {
+  private readonly stack: ServiceIdentifier[] = [];
+
+  public push(service: ServiceIdentifier): void {
+    this.stack.push(service);
+  }
+
+  public pop(): void {
+    this.stack.pop();
+  }
+
+  public contains(service: ServiceIdentifier): boolean {
+    return this.stack.includes(service);
+  }
+
+  public path(next?: ServiceIdentifier): string[] {
+    const values = this.stack.map(String);
+
+    if (next) {
+      values.push(String(next));
+    }
+
+    return values;
+  }
+}
+
+packages/kernel/src/container/CircularDependencyDetector.ts
+import type { ServiceIdentifier } from './ServiceIdentifier';
+import { CircularDependencyError } from './errors/CircularDependencyError';
+import { ResolutionContext } from './ResolutionContext';
+
+export class CircularDependencyDetector {
+  public enter(
+    context: ResolutionContext,
+    service: ServiceIdentifier,
+  ): void {
+    if (context.contains(service)) {
+      throw new CircularDependencyError(
+        context.path(service),
+      );
+    }
+
+    context.push(service);
+  }
+
+  public leave(context: ResolutionContext): void {
+    context.pop();
+  }
+}
+
+packages/kernel/src/container/Activator.ts
+import type { Constructor } from './ServiceIdentifier';
+
+export class Activator {
+  public create<T>(
+    implementation: Constructor<T>,
+    dependencies: readonly unknown[],
+  ): T {
+    return new implementation(
+      ...(dependencies as ConstructorParameters<
+        Constructor<T>
+      >),
+    );
+  }
+}
+
+packages/kernel/src/container/ServiceProvider.ts
+import { ServiceLifetime } from './ServiceLifetime';
+import { Scope } from './Scope';
+import { Activator } from './Activator';
+import { ResolutionContext } from './ResolutionContext';
+import { CircularDependencyDetector } from './CircularDependencyDetector';
+import { ServiceNotFoundError } from './errors/ServiceNotFoundError';
+
+import type {
+  ServiceDescriptor,
+} from './ServiceDescriptor';
+
+import type {
+  IServiceProvider,
+} from './IServiceProvider';
+
+import type {
+  ServiceIdentifier,
+} from './ServiceIdentifier';
+
+export class ServiceProvider implements IServiceProvider {
+  private readonly descriptors = new Map<
+    ServiceIdentifier,
+    ServiceDescriptor
+  >();
+
+  private readonly singletonScope = new Scope();
+
+  private readonly scope: Scope;
+
+  private readonly activator = new Activator();
+
+  private readonly detector =
+    new CircularDependencyDetector();
+
+  constructor(
+    descriptors: readonly ServiceDescriptor[],
+    scope = new Scope(),
+  ) {
+    for (const descriptor of descriptors) {
+      this.descriptors.set(
+        descriptor.service,
+        descriptor,
+      );
+    }
+
+    this.scope = scope;
+  }
+
+  public get<T>(
+    service: ServiceIdentifier<T>,
+  ): T {
+    const context = new ResolutionContext();
+
+    return this.resolve(service, context);
+  }
+
+  public tryGet<T>(
+    service: ServiceIdentifier<T>,
+  ): T | undefined {
+    try {
+      return this.get(service);
+    } catch {
+      return undefined;
+    }
+  }
+
+  public createScope(): IServiceProvider {
+    return new ServiceProvider(
+      [...this.descriptors.values()],
+      new Scope(),
+    );
+  }
+
+  public dispose(): void {
+    this.scope.clear();
+  }
+
+  private resolve<T>(
+    service: ServiceIdentifier<T>,
+    context: ResolutionContext,
+  ): T {
+    const descriptor =
+      this.descriptors.get(service);
+
+    if (!descriptor) {
+      throw new ServiceNotFoundError(
+        String(service),
+      );
+    }
+
+    this.detector.enter(context, service);
+
+    try {
+      if (descriptor.instance) {
+        return descriptor.instance as T;
+      }
+
+      if (descriptor.lifetime === ServiceLifetime.Singleton) {
+        const existing =
+          this.singletonScope.get(service);
+
+        if (existing) {
+          return existing as T;
+        }
+
+        const created =
+          this.instantiate(descriptor);
+
+        this.singletonScope.set(
+          service,
+          created,
+        );
+
+        return created;
+      }
+
+      if (descriptor.lifetime === ServiceLifetime.Scoped) {
+        const existing =
+          this.scope.get(service);
+
+        if (existing) {
+          return existing as T;
+        }
+
+        const created =
+          this.instantiate(descriptor);
+
+        this.scope.set(service, created);
+
+        return created;
+      }
+
+      return this.instantiate(descriptor);
+    } finally {
+      this.detector.leave(context);
+    }
+  }
+
+  private instantiate<T>(
+    descriptor: ServiceDescriptor<T>,
+  ): T {
+    if (descriptor.factory) {
+      return descriptor.factory(this);
+    }
+
+    if (descriptor.implementation) {
+      // Constructor dependency resolution will be
+      // completed in the next commit when metadata-
+      // based injection is introduced.
+      return this.activator.create(
+        descriptor.implementation,
+        [],
+      );
+    }
+
+    throw new Error(
+      `Unable to instantiate '${String(
+        descriptor.service,
+      )}'.`,
+    );
+  }
+}
+packages/kernel/
+└── src/
+    └── container/
+        ├── decorators/
+        │   ├── Injectable.ts
+        │   └── Inject.ts
+        ├── metadata/
+        │   └── Metadata.ts
+        ├── DependencyResolver.ts
+        └── ServiceProvider.ts (updated)
+
+packages/kernel/src/container/metadata/Metadata.ts
+import type { ServiceIdentifier } from '../ServiceIdentifier';
+
+const INJECTABLE_KEY = Symbol('novelforge:injectable');
+const INJECT_KEY = Symbol('novelforge:inject');
+
+type Constructor = abstract new (...args: unknown[]) => unknown;
+
+const injectableTypes = new WeakSet<Constructor>();
+
+const injections = new WeakMap<
+  Constructor,
+  Map<number, ServiceIdentifier>
+>();
+
+export const Metadata = {
+  markInjectable(target: Constructor): void {
+    injectableTypes.add(target);
+  },
+
+  isInjectable(target: Constructor): boolean {
+    return injectableTypes.has(target);
+  },
+
+  setInjection(
+    target: Constructor,
+    index: number,
+    service: ServiceIdentifier,
+  ): void {
+    let map = injections.get(target);
+
+    if (!map) {
+      map = new Map();
+      injections.set(target, map);
+    }
+
+    map.set(index, service);
+  },
+
+  getInjections(
+    target: Constructor,
+  ): ReadonlyMap<number, ServiceIdentifier> {
+    return injections.get(target) ?? new Map();
+  },
+
+  keys: {
+    injectable: INJECTABLE_KEY,
+    inject: INJECT_KEY,
+  },
+};
+
+packages/kernel/src/container/decorators/Injectable.ts
+import { Metadata } from '../metadata/Metadata';
+
+export function Injectable(): ClassDecorator {
+  return (target) => {
+    Metadata.markInjectable(
+      target as abstract new (...args: unknown[]) => unknown,
+    );
+  };
+}
+
+packages/kernel/src/container/decorators/Inject.ts
+import type { ServiceIdentifier } from '../ServiceIdentifier';
+import { Metadata } from '../metadata/Metadata';
+
+export function Inject(
+  service: ServiceIdentifier,
+): ParameterDecorator {
+  return (
+    target,
+    _propertyKey,
+    parameterIndex,
+  ) => {
+    Metadata.setInjection(
+      target as abstract new (...args: unknown[]) => unknown,
+      parameterIndex,
+      service,
+    );
+  };
+}
+
+packages/kernel/src/container/DependencyResolver.ts
+import type { ServiceIdentifier } from './ServiceIdentifier';
+import { Metadata } from './metadata/Metadata';
+
+export class DependencyResolver {
+  public resolve(
+    implementation: abstract new (...args: unknown[]) => unknown,
+    resolver: <T>(id: ServiceIdentifier<T>) => T,
+  ): unknown[] {
+    const injections =
+      Metadata.getInjections(implementation);
+
+    if (injections.size === 0) {
+      return [];
+    }
+
+    const args: unknown[] = [];
+
+    const ordered = [...injections.entries()].sort(
+      ([a], [b]) => a - b,
+    );
+
+    for (const [index, service] of ordered) {
+      args[index] = resolver(service);
+    }
+
+    return args;
+  }
+}
+
+Update Activator.ts
+import type { Constructor } from './ServiceIdentifier';
+import { DependencyResolver } from './DependencyResolver';
+
+export class Activator {
+  private readonly resolver =
+    new DependencyResolver();
+
+  public create<T>(
+    implementation: Constructor<T>,
+    resolve: <U>(service: unknown) => U,
+  ): T {
+    const dependencies =
+      this.resolver.resolve(
+        implementation,
+        resolve,
+      );
+
+    return new implementation(...dependencies);
+  }
+}
+
+Update ServiceProvider.instantiate()
+Replace the implementation branch with:
+if (descriptor.implementation) {
+  return this.activator.create(
+    descriptor.implementation,
+    (service) =>
+      this.resolve(
+        service as ServiceIdentifier,
+        context,
+      ),
+  );
+}
+Update the signature accordingly:
+private instantiate<T>(
+  descriptor: ServiceDescriptor<T>,
+  context: ResolutionContext,
+): T
+and pass context from every call site.
+
+Update container/index.ts
+export * from './ServiceLifetime';
+export * from './ServiceIdentifier';
+export * from './ServiceDescriptor';
+
+export * from './IServiceCollection';
+export * from './IServiceProvider';
+
+export * from './Scope';
+export * from './ServiceCollection';
+export * from './ServiceProvider';
+
+export * from './Activator';
+export * from './DependencyResolver';
+
+export * from './decorators/Injectable';
+export * from './decorators/Inject';
+
+export * from './metadata/Metadata';
+
+export * from './errors/DuplicateRegistrationError';
+export * from './errors/CircularDependencyError';
+export * from './errors/ServiceNotFoundError';
+packages/kernel/
+└── tests/
+    ├── ServiceCollection.test.ts
+    ├── ServiceProvider.test.ts
+    ├── Scope.test.ts
+    ├── CircularDependencyDetector.test.ts
+    ├── DependencyResolver.test.ts
+    └── Activator.test.ts
+
+packages/kernel/tests/ServiceCollection.test.ts
+import { describe, expect, it } from 'vitest';
+
+import {
+  ServiceCollection,
+  DuplicateRegistrationError,
+} from '../src/container';
+
+class Logger {}
+
+describe('ServiceCollection', () => {
+  it('registers singleton services', () => {
+    const services = new ServiceCollection();
+
+    services.addSingleton(Logger, Logger);
+
+    expect(
+      services.getDescriptors(),
+    ).toHaveLength(1);
+  });
+
+  it('rejects duplicate registrations', () => {
+    const services = new ServiceCollection();
+
+    services.addSingleton(Logger, Logger);
+
+    expect(() => {
+      services.addSingleton(Logger, Logger);
+    }).toThrow(DuplicateRegistrationError);
+  });
+});
+
+packages/kernel/tests/Scope.test.ts
+import { describe, expect, it } from 'vitest';
+
+import { Scope } from '../src/container';
+
+describe('Scope', () => {
+  it('stores scoped instances', () => {
+    const scope = new Scope();
+
+    const key = Symbol();
+
+    scope.set(key, 123);
+
+    expect(scope.has(key)).toBe(true);
+    expect(scope.get(key)).toBe(123);
+  });
+
+  it('clears scoped instances', () => {
+    const scope = new Scope();
+
+    const key = Symbol();
+
+    scope.set(key, 1);
+
+    scope.clear();
+
+    expect(scope.has(key)).toBe(false);
+  });
+});
+
+packages/kernel/tests/CircularDependencyDetector.test.ts
+import { describe, expect, it } from 'vitest';
+
+import {
+  CircularDependencyDetector,
+  ResolutionContext,
+  CircularDependencyError,
+} from '../src/container';
+
+describe('CircularDependencyDetector', () => {
+  it('detects cycles', () => {
+    const detector = new CircularDependencyDetector();
+
+    const context = new ResolutionContext();
+
+    detector.enter(context, 'A');
+
+    expect(() => {
+      detector.enter(context, 'A');
+    }).toThrow(CircularDependencyError);
+  });
+});
+
+packages/kernel/tests/DependencyResolver.test.ts
+import { describe, expect, it } from 'vitest';
+
+import {
+  DependencyResolver,
+  Inject,
+  Injectable,
+} from '../src/container';
+
+const LOGGER = Symbol('LOGGER');
+
+@Injectable()
+class Example {
+  constructor(
+    @Inject(LOGGER)
+    readonly logger: unknown,
+  ) {}
+}
+
+describe('DependencyResolver', () => {
+  it('resolves constructor metadata', () => {
+    const resolver = new DependencyResolver();
+
+    const args = resolver.resolve(
+      Example,
+      () => 'logger',
+    );
+
+    expect(args).toEqual(['logger']);
+  });
+});
+
+packages/kernel/tests/Activator.test.ts
+import { describe, expect, it } from 'vitest';
+
+import {
+  Activator,
+  Inject,
+  Injectable,
+} from '../src/container';
+
+const LOGGER = Symbol();
+
+@Injectable()
+class Logger {}
+
+@Injectable()
+class Service {
+  constructor(
+    @Inject(LOGGER)
+    readonly logger: Logger,
+  ) {}
+}
+
+describe('Activator', () => {
+  it('creates objects with dependencies', () => {
+    const activator = new Activator();
+
+    const instance = activator.create(
+      Service,
+      () => new Logger(),
+    );
+
+    expect(instance.logger).toBeInstanceOf(Logger);
+  });
+});
+
+packages/kernel/tests/ServiceProvider.test.ts
+import { describe, expect, it } from 'vitest';
+
+import {
+  Inject,
+  Injectable,
+  ServiceCollection,
+} from '../src/container';
+
+const LOGGER = Symbol();
+
+@Injectable()
+class Logger {}
+
+@Injectable()
+class Engine {
+  constructor(
+    @Inject(LOGGER)
+    readonly logger: Logger,
+  ) {}
+}
+
+describe('ServiceProvider', () => {
+  it('resolves singleton services', () => {
+    const services = new ServiceCollection();
+
+    services.addSingleton(LOGGER, Logger);
+    services.addSingleton(Engine, Engine);
+
+    const provider =
+      services.buildServiceProvider();
+
+    const a = provider.get(Engine);
+    const b = provider.get(Engine);
+
+    expect(a).toBe(b);
+    expect(a.logger).toBeInstanceOf(Logger);
+  });
+
+  it('creates scoped providers', () => {
+    const services = new ServiceCollection();
+
+    services.addScoped(LOGGER, Logger);
+
+    const root = services.buildServiceProvider();
+
+    const scopeA = root.createScope();
+    const scopeB = root.createScope();
+
+    expect(scopeA).not.toBe(scopeB);
+  });
+});
+packages/kernel/src/
+├── KernelState.ts
+├── BootResult.ts
+├── Health.ts
+└── index.ts
+KernelState.ts
+export const enum KernelState {
+  Created = 'Created',
+  Booting = 'Booting',
+  Running = 'Running',
+  Stopping = 'Stopping',
+  Stopped = 'Stopped',
+  Failed = 'Failed',
+}
+
+BootResult.ts
+export interface BootResult {
+  readonly succeeded: boolean;
+  readonly startedAt: Date;
+  readonly durationMs: number;
+  readonly errors: readonly Error[];
+}
+
+export const BootResults = {
+  success(
+    startedAt: Date,
+    durationMs: number,
+  ): BootResult {
+    return {
+      succeeded: true,
+      startedAt,
+      durationMs,
+      errors: [],
+    };
+  },
+
+  failure(
+    startedAt: Date,
+    durationMs: number,
+    errors: readonly Error[],
+  ): BootResult {
+    return {
+      succeeded: false,
+      startedAt,
+      durationMs,
+      errors,
+    };
+  },
+};
+
+Health.ts
+export interface HealthReport {
+  readonly healthy: boolean;
+  readonly state: string;
+  readonly uptimeMs: number;
+  readonly services: number;
+  readonly timestamp: Date;
+}
+
+Update packages/kernel/src/index.ts
+export * from './KernelState';
+export * from './BootResult';
+export * from './Health';
+
+export * from './container';
+packages/kernel/src/
+├── BootContext.ts
+├── Lifecycle.ts
+├── BootPipeline.ts
+└── errors/
+    └── KernelBootError.ts
+
+packages/kernel/src/errors/KernelBootError.ts
+import { DomainError } from '@novelforge/core';
+
+export class KernelBootError extends DomainError {
+  constructor(message: string, details?: unknown) {
+    super(
+      'KERNEL_BOOT_ERROR',
+      message,
+      details,
+    );
+  }
+}
+
+packages/kernel/src/BootContext.ts
+import type { IServiceProvider } from './container';
+
+export interface BootContext {
+  readonly startedAt: Date;
+
+  readonly provider: IServiceProvider;
+
+  readonly services: IServiceProvider;
+
+  readonly metadata: ReadonlyMap<string, unknown>;
+}
+
+export function createBootContext(
+  provider: IServiceProvider,
+): BootContext {
+  return {
+    startedAt: new Date(),
+    provider,
+    services: provider,
+    metadata: new Map(),
+  };
+}
+
+packages/kernel/src/Lifecycle.ts
+import type { BootContext } from './BootContext';
+
+export interface ILifecycleParticipant {
+  onBoot?(context: BootContext): Promise<void> | void;
+
+  onStarted?(context: BootContext): Promise<void> | void;
+
+  onStopping?(context: BootContext): Promise<void> | void;
+
+  onStopped?(context: BootContext): Promise<void> | void;
+}
+
+export class Lifecycle {
+  private readonly participants: ILifecycleParticipant[] = [];
+
+  public register(
+    participant: ILifecycleParticipant,
+  ): void {
+    this.participants.push(participant);
+  }
+
+  public async boot(
+    context: BootContext,
+  ): Promise<void> {
+    for (const participant of this.participants) {
+      await participant.onBoot?.(context);
+    }
+
+    for (const participant of this.participants) {
+      await participant.onStarted?.(context);
+    }
+  }
+
+  public async shutdown(
+    context: BootContext,
+  ): Promise<void> {
+    for (const participant of [...this.participants].reverse()) {
+      await participant.onStopping?.(context);
+    }
+
+    for (const participant of [...this.participants].reverse()) {
+      await participant.onStopped?.(context);
+    }
+  }
+
+  public count(): number {
+    return this.participants.length;
+  }
+}
+
+packages/kernel/src/BootPipeline.ts
+import type { BootContext } from './BootContext';
+
+export interface BootStep {
+  readonly name: string;
+
+  execute(
+    context: BootContext,
+  ): Promise<void> | void;
+}
+
+export class BootPipeline {
+  private readonly steps: BootStep[] = [];
+
+  public use(step: BootStep): this {
+    this.steps.push(step);
+    return this;
+  }
+
+  public async execute(
+    context: BootContext,
+  ): Promise<void> {
+    for (const step of this.steps) {
+      await step.execute(context);
+    }
+  }
+
+  public getSteps(): readonly BootStep[] {
+    return [...this.steps];
+  }
+}
+
+Update packages/kernel/src/index.ts
+export * from './KernelState';
+export * from './BootResult';
+export * from './Health';
+
+export * from './BootContext';
+export * from './BootPipeline';
+export * from './Lifecycle';
+
+export * from './container';
+packages/kernel/src/
+├── Kernel.ts
+├── KernelBuilder.ts
+└── index.ts (updated)
+
+packages/kernel/src/Kernel.ts
+import {
+  BootResults,
+  type BootResult,
+} from './BootResult';
+import {
+  createBootContext,
+  type BootContext,
+} from './BootContext';
+import type { HealthReport } from './Health';
+import { KernelState } from './KernelState';
+import { Lifecycle } from './Lifecycle';
+import { BootPipeline } from './BootPipeline';
+import type { IServiceProvider } from './container';
+
+export class Kernel {
+  private state = KernelState.Created;
+
+  private readonly startedAt = new Date();
+
+  private bootContext?: BootContext;
+
+  constructor(
+    private readonly provider: IServiceProvider,
+    private readonly lifecycle: Lifecycle,
+    private readonly pipeline: BootPipeline,
+  ) {}
+
+  public getState(): KernelState {
+    return this.state;
+  }
+
+  public isRunning(): boolean {
+    return this.state === KernelState.Running;
+  }
+
+  public async boot(): Promise<BootResult> {
+    if (this.state !== KernelState.Created) {
+      throw new Error(
+        `Kernel cannot boot from state '${this.state}'.`,
+      );
+    }
+
+    const started = new Date();
+
+    this.state = KernelState.Booting;
+
+    this.bootContext = createBootContext(this.provider);
+
+    try {
+      await this.pipeline.execute(this.bootContext);
+
+      await this.lifecycle.boot(this.bootContext);
+
+      this.state = KernelState.Running;
+
+      return BootResults.success(
+        started,
+        Date.now() - started.getTime(),
+      );
+    } catch (error) {
+      this.state = KernelState.Failed;
+
+      return BootResults.failure(
+        started,
+        Date.now() - started.getTime(),
+        [error as Error],
+      );
+    }
+  }
+
+  public async shutdown(): Promise<void> {
+    if (!this.bootContext) {
+      return;
+    }
+
+    this.state = KernelState.Stopping;
+
+    await this.lifecycle.shutdown(this.bootContext);
+
+    this.provider.dispose();
+
+    this.state = KernelState.Stopped;
+  }
+
+  public getHealth(): HealthReport {
+    return {
+      healthy:
+        this.state === KernelState.Running,
+      state: this.state,
+      uptimeMs:
+        Date.now() - this.startedAt.getTime(),
+      services: 0,
+      timestamp: new Date(),
+    };
+  }
+
+  public getServiceProvider(): IServiceProvider {
+    return this.provider;
+  }
+}
+
+packages/kernel/src/KernelBuilder.ts
+import {
+  BootPipeline,
+  type BootStep,
+} from './BootPipeline';
+import { Kernel } from './Kernel';
+import {
+  Lifecycle,
+  type ILifecycleParticipant,
+} from './Lifecycle';
+import {
+  ServiceCollection,
+} from './container';
+
+export class KernelBuilder {
+  private readonly services =
+    new ServiceCollection();
+
+  private readonly lifecycle =
+    new Lifecycle();
+
+  private readonly pipeline =
+    new BootPipeline();
+
+  public configureServices(
+    configure: (
+      services: ServiceCollection,
+    ) => void,
+  ): this {
+    configure(this.services);
+
+    return this;
+  }
+
+  public addLifecycleParticipant(
+    participant: ILifecycleParticipant,
+  ): this {
+    this.lifecycle.register(participant);
+
+    return this;
+  }
+
+  public addBootStep(
+    step: BootStep,
+  ): this {
+    this.pipeline.use(step);
+
+    return this;
+  }
+
+  public build(): Kernel {
+    return new Kernel(
+      this.services.buildServiceProvider(),
+      this.lifecycle,
+      this.pipeline,
+    );
+  }
+}
+
+Update packages/kernel/src/index.ts
+export * from './Kernel';
+export * from './KernelBuilder';
+
+export * from './KernelState';
+export * from './BootResult';
+export * from './BootContext';
+export * from './BootPipeline';
+export * from './Lifecycle';
+export * from './Health';
+
+export * from './container';
+packages/kernel/
+├── src/
+│   ├── KernelOptions.ts
+│   ├── Module.ts
+│   ├── ModuleCollection.ts
+│   ├── HealthService.ts
+│   └── Kernel.ts (updated)
+└── tests/
+    ├── Kernel.test.ts
+    ├── Lifecycle.test.ts
+    ├── BootPipeline.test.ts
+    └── KernelBuilder.test.ts
+
+packages/kernel/src/KernelOptions.ts
+export interface KernelOptions {
+  readonly environment: string;
+  readonly enableDiagnostics: boolean;
+  readonly validateOnBoot: boolean;
+}
+
+export const DefaultKernelOptions: KernelOptions = Object.freeze({
+  environment: 'production',
+  enableDiagnostics: true,
+  validateOnBoot: true,
+});
+
+packages/kernel/src/Module.ts
+import type { ServiceCollection } from './container';
+
+export interface KernelModule {
+  readonly name: string;
+
+  configure(
+    services: ServiceCollection,
+  ): void | Promise<void>;
+}
+
+packages/kernel/src/ModuleCollection.ts
+import type { KernelModule } from './Module';
+import type { ServiceCollection } from './container';
+
+export class ModuleCollection {
+  private readonly modules: KernelModule[] = [];
+
+  public add(module: KernelModule): this {
+    this.modules.push(module);
+    return this;
+  }
+
+  public async configure(
+    services: ServiceCollection,
+  ): Promise<void> {
+    for (const module of this.modules) {
+      await module.configure(services);
+    }
+  }
+
+  public count(): number {
+    return this.modules.length;
+  }
+
+  public all(): readonly KernelModule[] {
+    return [...this.modules];
+  }
+}
+
+packages/kernel/src/HealthService.ts
+import type { HealthReport } from './Health';
+import { KernelState } from './KernelState';
+
+export class HealthService {
+  constructor(
+    private readonly startedAt: Date,
+  ) {}
+
+  public createReport(
+    state: KernelState,
+    serviceCount: number,
+  ): HealthReport {
+    return {
+      healthy: state === KernelState.Running,
+      state,
+      uptimeMs:
+        Date.now() - this.startedAt.getTime(),
+      services: serviceCount,
+      timestamp: new Date(),
+    };
+  }
+}
+
+Update KernelBuilder.ts
+Add module support.
+import { ModuleCollection } from './ModuleCollection';
+import type { KernelModule } from './Module';
+
+private readonly modules =
+  new ModuleCollection();
+
+public addModule(
+  module: KernelModule,
+): this {
+  this.modules.add(module);
+
+  return this;
+}
+Update build():
+public async build(): Promise<Kernel> {
+  await this.modules.configure(
+    this.services,
+  );
+
+  return new Kernel(
+    this.services.buildServiceProvider(),
+    this.lifecycle,
+    this.pipeline,
+  );
+}
+
+Update Kernel.ts
+Replace the health implementation.
+private readonly health =
+  new HealthService(this.startedAt);
+public getHealth(): HealthReport {
+  return this.health.createReport(
+    this.state,
+    0,
+  );
+}
+
+Tests
+tests/Kernel.test.ts
+import { describe, expect, it } from 'vitest';
+import { KernelBuilder } from '../src';
+
+describe('Kernel', () => {
+  it('boots successfully', async () => {
+    const kernel =
+      await new KernelBuilder().build();
+
+    const result = await kernel.boot();
+
+    expect(result.succeeded).toBe(true);
+    expect(kernel.isRunning()).toBe(true);
+  });
+
+  it('shuts down', async () => {
+    const kernel =
+      await new KernelBuilder().build();
+
+    await kernel.boot();
+    await kernel.shutdown();
+
+    expect(kernel.getState()).toBe('Stopped');
+  });
+});
+
+tests/Lifecycle.test.ts
+import { describe, expect, it } from 'vitest';
+import {
+  Lifecycle,
+  createBootContext,
+} from '../src';
+
+describe('Lifecycle', () => {
+  it('registers participants', () => {
+    const lifecycle =
+      new Lifecycle();
+
+    lifecycle.register({});
+
+    expect(lifecycle.count()).toBe(1);
+  });
+
+  it('executes lifecycle', async () => {
+    const lifecycle =
+      new Lifecycle();
+
+    let called = false;
+
+    lifecycle.register({
+      onBoot() {
+        called = true;
+      },
+    });
+
+    await lifecycle.boot(
+      createBootContext({} as never),
+    );
+
+    expect(called).toBe(true);
+  });
+});
+
+tests/BootPipeline.test.ts
+import { describe, expect, it } from 'vitest';
+import {
+  BootPipeline,
+  createBootContext,
+} from '../src';
+
+describe('BootPipeline', () => {
+  it('runs steps', async () => {
+    let executed = false;
+
+    const pipeline =
+      new BootPipeline();
+
+    pipeline.use({
+      name: 'step',
+      execute() {
+        executed = true;
+      },
+    });
+
+    await pipeline.execute(
+      createBootContext({} as never),
+    );
+
+    expect(executed).toBe(true);
+  });
+});
+
+tests/KernelBuilder.test.ts
+import { describe, expect, it } from 'vitest';
+import { KernelBuilder } from '../src';
+
+describe('KernelBuilder', () => {
+  it('builds kernel', async () => {
+    const kernel =
+      await new KernelBuilder().build();
+
+    expect(kernel).toBeDefined();
+  });
+});
+feat(kernel): event bus foundation
+packages/kernel/
+└── src/
+    └── events/
+        ├── IEvent.ts
+        ├── EventHandler.ts
+        ├── EventSubscription.ts
+        ├── EventMetadata.ts
+        ├── EventEnvelope.ts
+        ├── EventPublisher.ts
+        ├── EventBus.ts
+        └── index.ts
+packages/kernel/src/events/IEvent.ts
+export interface IEvent {
+  /**
+   * Unique event identifier.
+   */
+  readonly id: string;
+
+  /**
+   * Event name used for routing.
+   */
+  readonly name: string;
+
+  /**
+   * UTC timestamp.
+   */
+  readonly occurredOn: Date;
+
+  /**
+   * Event version.
+   */
+  readonly version: number;
+}
+packages/kernel/src/events/EventHandler.ts
+import type { IEvent } from './IEvent';
+
+export interface EventHandler<T extends IEvent = IEvent> {
+  handle(event: T): Promise<void> | void;
+}
+packages/kernel/src/events/EventMetadata.ts
+export interface EventMetadata {
+  readonly correlationId?: string;
+
+  readonly causationId?: string;
+
+  readonly source?: string;
+
+  readonly userId?: string;
+
+  readonly tags?: Readonly<Record<string, string>>;
+}
+packages/kernel/src/events/EventEnvelope.ts
+import type { IEvent } from './IEvent';
+import type { EventMetadata } from './EventMetadata';
+
+export interface EventEnvelope<T extends IEvent = IEvent> {
+  readonly event: T;
+
+  readonly metadata: EventMetadata;
+
+  readonly publishedAt: Date;
+}
+packages/kernel/src/events/EventSubscription.ts
+import type { EventHandler } from './EventHandler';
+import type { IEvent } from './IEvent';
+
+export interface EventSubscription<
+  T extends IEvent = IEvent,
+> {
+  readonly eventName: string;
+
+  readonly handler: EventHandler<T>;
+
+  readonly priority: number;
+}
+packages/kernel/src/events/EventPublisher.ts
+import type { IEvent } from './IEvent';
+
+export interface EventPublisher {
+  publish<T extends IEvent>(
+    event: T,
+  ): Promise<void>;
+
+  publishMany<T extends IEvent>(
+    events: readonly T[],
+  ): Promise<void>;
+}
+packages/kernel/src/events/EventBus.ts
+import type { IEvent } from './IEvent';
+import type { EventHandler } from './EventHandler';
+import type { EventPublisher } from './EventPublisher';
+
+export class EventBus implements EventPublisher {
+  private readonly handlers =
+    new Map<string, EventHandler[]>();
+
+  public subscribe<T extends IEvent>(
+    eventName: string,
+    handler: EventHandler<T>,
+  ): () => void {
+    const existing =
+      this.handlers.get(eventName) ?? [];
+
+    existing.push(handler as EventHandler);
+
+    this.handlers.set(eventName, existing);
+
+    return () => this.unsubscribe(
+      eventName,
+      handler,
+    );
+  }
+
+  public unsubscribe<T extends IEvent>(
+    eventName: string,
+    handler: EventHandler<T>,
+  ): void {
+    const existing =
+      this.handlers.get(eventName);
+
+    if (!existing) {
+      return;
+    }
+
+    this.handlers.set(
+      eventName,
+      existing.filter(
+        (candidate) => candidate !== handler,
+      ),
+    );
+  }
+
+  public async publish<T extends IEvent>(
+    event: T,
+  ): Promise<void> {
+    const handlers =
+      this.handlers.get(event.name) ?? [];
+
+    for (const handler of handlers) {
+      await handler.handle(event);
+    }
+  }
+
+  public async publishMany<T extends IEvent>(
+    events: readonly T[],
+  ): Promise<void> {
+    for (const event of events) {
+      await this.publish(event);
+    }
+  }
+
+  public clear(): void {
+    this.handlers.clear();
+  }
+
+  public subscriptionCount(): number {
+    let total = 0;
+
+    for (const handlers of this.handlers.values()) {
+      total += handlers.length;
+    }
+
+    return total;
+  }
+}
+packages/kernel/src/events/index.ts
+export * from './IEvent';
+export * from './EventHandler';
+export * from './EventSubscription';
+export * from './EventMetadata';
+export * from './EventEnvelope';
+export * from './EventPublisher';
+export * from './EventBus';
+packages/kernel/
+└── src/
+    └── events/
+        ├── EventDispatcher.ts
+        ├── AsyncEventQueue.ts
+        ├── EventStore.ts
+        ├── InMemoryEventStore.ts
+        ├── EventBus.ts (updated)
+        └── index.ts
+packages/kernel/src/events/EventStore.ts
+import type { EventEnvelope } from './EventEnvelope';
+import type { IEvent } from './IEvent';
+
+export interface EventStore {
+  append<T extends IEvent>(
+    envelope: EventEnvelope<T>,
+  ): Promise<void>;
+
+  all(): Promise<readonly EventEnvelope[]>;
+
+  clear(): Promise<void>;
+}
+packages/kernel/src/events/InMemoryEventStore.ts
+import type { EventEnvelope } from './EventEnvelope';
+import type { EventStore } from './EventStore';
+import type { IEvent } from './IEvent';
+
+export class InMemoryEventStore implements EventStore {
+  private readonly events: EventEnvelope[] = [];
+
+  public async append<T extends IEvent>(
+    envelope: EventEnvelope<T>,
+  ): Promise<void> {
+    this.events.push(envelope);
+  }
+
+  public async all(): Promise<readonly EventEnvelope[]> {
+    return [...this.events];
+  }
+
+  public async clear(): Promise<void> {
+    this.events.length = 0;
+  }
+}
+packages/kernel/src/events/EventDispatcher.ts
+import type { EventEnvelope } from './EventEnvelope';
+import type { EventHandler } from './EventHandler';
+import type { IEvent } from './IEvent';
+
+export class EventDispatcher {
+  public async dispatch<T extends IEvent>(
+    envelope: EventEnvelope<T>,
+    handlers: readonly EventHandler<T>[],
+  ): Promise<void> {
+    for (const handler of handlers) {
+      await handler.handle(envelope.event);
+    }
+  }
+}
+packages/kernel/src/events/AsyncEventQueue.ts
+import type { EventEnvelope } from './EventEnvelope';
+import type { IEvent } from './IEvent';
+
+export interface AsyncEventProcessor {
+  process<T extends IEvent>(
+    envelope: EventEnvelope<T>,
+  ): Promise<void>;
+}
+
+export class AsyncEventQueue {
+  private readonly queue: EventEnvelope[] = [];
+
+  private running = false;
+
+  constructor(
+    private readonly processor: AsyncEventProcessor,
+  ) {}
+
+  public async enqueue<T extends IEvent>(
+    envelope: EventEnvelope<T>,
+  ): Promise<void> {
+    this.queue.push(envelope);
+
+    if (!this.running) {
+      await this.drain();
+    }
+  }
+
+  public size(): number {
+    return this.queue.length;
+  }
+
+  private async drain(): Promise<void> {
+    this.running = true;
+
+    try {
+      while (this.queue.length > 0) {
+        const next = this.queue.shift();
+
+        if (!next) {
+          continue;
+        }
+
+        await this.processor.process(next);
+      }
+    } finally {
+      this.running = false;
+    }
+  }
+}
+Replace EventBus.ts
+import { AsyncEventQueue } from './AsyncEventQueue';
+import { EventDispatcher } from './EventDispatcher';
+import { InMemoryEventStore } from './InMemoryEventStore';
+
+import type { EventEnvelope } from './EventEnvelope';
+import type { EventHandler } from './EventHandler';
+import type { EventMetadata } from './EventMetadata';
+import type { EventPublisher } from './EventPublisher';
+import type { EventStore } from './EventStore';
+import type { IEvent } from './IEvent';
+
+export class EventBus
+  implements EventPublisher
+{
+  private readonly handlers =
+    new Map<string, EventHandler[]>();
+
+  private readonly dispatcher =
+    new EventDispatcher();
+
+  private readonly queue =
+    new AsyncEventQueue({
+      process: (event) =>
+        this.dispatch(event),
+    });
+
+  constructor(
+    private readonly store: EventStore =
+      new InMemoryEventStore(),
+  ) {}
+
+  public subscribe<T extends IEvent>(
+    eventName: string,
+    handler: EventHandler<T>,
+  ): () => void {
+    const handlers =
+      this.handlers.get(eventName) ?? [];
+
+    handlers.push(handler);
+
+    this.handlers.set(eventName, handlers);
+
+    return () =>
+      this.unsubscribe(eventName, handler);
+  }
+
+  public unsubscribe<T extends IEvent>(
+    eventName: string,
+    handler: EventHandler<T>,
+  ): void {
+    const handlers =
+      this.handlers.get(eventName);
+
+    if (!handlers) {
+      return;
+    }
+
+    this.handlers.set(
+      eventName,
+      handlers.filter(
+        (h) => h !== handler,
+      ),
+    );
+  }
+
+  public async publish<T extends IEvent>(
+    event: T,
+    metadata: EventMetadata = {},
+  ): Promise<void> {
+    const envelope: EventEnvelope<T> = {
+      event,
+      metadata,
+      publishedAt: new Date(),
+    };
+
+    await this.store.append(envelope);
+
+    await this.queue.enqueue(envelope);
+  }
+
+  public async publishMany<T extends IEvent>(
+    events: readonly T[],
+  ): Promise<void> {
+    for (const event of events) {
+      await this.publish(event);
+    }
+  }
+
+  public async history() {
+    return this.store.all();
+  }
+
+  public clear(): void {
+    this.handlers.clear();
+  }
+
+  private async dispatch<T extends IEvent>(
+    envelope: EventEnvelope<T>,
+  ): Promise<void> {
+    const handlers =
+      (this.handlers.get(
+        envelope.event.name,
+      ) as EventHandler<T>[] | undefined) ??
+      [];
+
+    await this.dispatcher.dispatch(
+      envelope,
+      handlers,
+    );
+  }
+}
+Update events/index.ts
+export * from './IEvent';
+export * from './EventHandler';
+export * from './EventSubscription';
+export * from './EventMetadata';
+export * from './EventEnvelope';
+
+export * from './EventPublisher';
+export * from './EventStore';
+export * from './InMemoryEventStore';
+
+export * from './EventDispatcher';
+export * from './AsyncEventQueue';
+export * from './EventBus';
+packages/kernel/
+└── src/
+    └── events/
+        ├── EventDiagnostics.ts
+        ├── EventMetrics.ts
+        ├── EventBusOptions.ts
+        ├── EventBus.ts (updated)
+        ├── IEventBus.ts
+        └── index.ts
+packages/kernel/src/events/IEventBus.ts
+import type { EventMetadata } from './EventMetadata';
+import type { EventHandler } from './EventHandler';
+import type { IEvent } from './IEvent';
+
+export interface IEventBus {
+  subscribe<T extends IEvent>(
+    eventName: string,
+    handler: EventHandler<T>,
+  ): () => void;
+
+  publish<T extends IEvent>(
+    event: T,
+    metadata?: EventMetadata,
+  ): Promise<void>;
+
+  publishMany<T extends IEvent>(
+    events: readonly T[],
+  ): Promise<void>;
+}
+packages/kernel/src/events/EventMetrics.ts
+export interface EventMetrics {
+  published: number;
+  dispatched: number;
+  failed: number;
+  subscriptions: number;
+}
+
+export class EventCounters {
+  private metrics: EventMetrics = {
+    published: 0,
+    dispatched: 0,
+    failed: 0,
+    subscriptions: 0,
+  };
+
+  public incrementPublished(): void {
+    this.metrics.published++;
+  }
+
+  public incrementDispatched(): void {
+    this.metrics.dispatched++;
+  }
+
+  public incrementFailed(): void {
+    this.metrics.failed++;
+  }
+
+  public incrementSubscriptions(): void {
+    this.metrics.subscriptions++;
+  }
+
+  public decrementSubscriptions(): void {
+    this.metrics.subscriptions--;
+  }
+
+  public snapshot(): Readonly<EventMetrics> {
+    return Object.freeze({ ...this.metrics });
+  }
+
+  public reset(): void {
+    this.metrics = {
+      published: 0,
+      dispatched: 0,
+      failed: 0,
+      subscriptions: 0,
+    };
+  }
+}
+packages/kernel/src/events/EventDiagnostics.ts
+import { EventCounters } from './EventMetrics';
+
+export class EventDiagnostics {
+  constructor(
+    private readonly counters: EventCounters,
+  ) {}
+
+  public report() {
+    return {
+      timestamp: new Date(),
+      metrics: this.counters.snapshot(),
+    };
+  }
+}
+packages/kernel/src/events/EventBusOptions.ts
+export interface EventBusOptions {
+  readonly captureHistory: boolean;
+  readonly diagnostics: boolean;
+}
+
+export const DefaultEventBusOptions: EventBusOptions =
+  Object.freeze({
+    captureHistory: true,
+    diagnostics: true,
+  });
+Update EventBus.ts
+
+Add the following members:
+
+private readonly counters =
+  new EventCounters();
+
+private readonly diagnostics =
+  new EventDiagnostics(this.counters);
+
+Inside subscribe():
+
+this.counters.incrementSubscriptions();
+
+Inside the unsubscribe callback:
+
+this.counters.decrementSubscriptions();
+
+Inside publish() before enqueue:
+
+this.counters.incrementPublished();
+
+Inside dispatch() after each successful handler:
+
+this.counters.incrementDispatched();
+
+Wrap handler execution:
+
+try {
+  await this.dispatcher.dispatch(
+    envelope,
+    handlers,
+  );
+} catch (error) {
+  this.counters.incrementFailed();
+  throw error;
+}
+
+Add:
+
+public diagnostics() {
+  return this.diagnostics.report();
+}
+Update events/index.ts
+export * from './IEvent';
+export * from './IEventBus';
+
+export * from './EventHandler';
+export * from './EventSubscription';
+export * from './EventMetadata';
+export * from './EventEnvelope';
+
+export * from './EventPublisher';
+
+export * from './EventStore';
+export * from './InMemoryEventStore';
+
+export * from './EventDispatcher';
+export * from './AsyncEventQueue';
+
+export * from './EventMetrics';
+export * from './EventDiagnostics';
+export * from './EventBusOptions';
+
+export * from './EventBus';
+refactor(kernel): harden event infrastructure
+refactor(kernel): harden event infrastructure
+packages/kernel/
+└── src/
+    └── events/
+        ├── EventId.ts
+        ├── EventType.ts
+        ├── DomainEvent.ts
+        ├── EventRegistry.ts
+        ├── EventContext.ts
+        └── index.ts
+import { randomUUID } from 'node:crypto';
+
+export class EventId {
+  private constructor(
+    private readonly value: string,
+  ) {}
+
+  public static create(): EventId {
+    return new EventId(randomUUID());
+  }
+
+  public static from(value: string): EventId {
+    return new EventId(value);
+  }
+
+  public equals(other: EventId): boolean {
+    return this.value === other.value;
+  }
+
+  public toString(): string {
+    return this.value;
+  }
+}
+export class EventType<TPayload = unknown> {
+  constructor(
+    public readonly name: string,
+    public readonly version = 1,
+  ) {}
+
+  public equals(other: EventType): boolean {
+    return (
+      this.name === other.name &&
+      this.version === other.version
+    );
+  }
+
+  public toString(): string {
+    return `${this.name}:v${this.version}`;
+  }
+}
+import { EventId } from './EventId';
+import { EventType } from './EventType';
+
+export abstract class DomainEvent<TPayload>
+{
+  public readonly id: EventId;
+
+  public readonly occurredOn: Date;
+
+  protected constructor(
+    public readonly type: EventType<TPayload>,
+    public readonly payload: Readonly<TPayload>,
+  ) {
+    this.id = EventId.create();
+    this.occurredOn = new Date();
+  }
+
+  public get name(): string {
+    return this.type.name;
+  }
+
+  public get version(): number {
+    return this.type.version;
+  }
+}
+export interface EventContext {
+  readonly correlationId: string;
+
+  readonly causationId?: string;
+
+  readonly userId?: string;
+
+  readonly workflowId?: string;
+
+  readonly timestamp: Date;
+
+  readonly metadata: ReadonlyMap<string, unknown>;
+}
+
+export function createEventContext(
+  correlationId: string,
+): EventContext {
+  return {
+    correlationId,
+    timestamp: new Date(),
+    metadata: new Map(),
+  };
+}
+import { EventType } from './EventType';
+
+export class EventRegistry {
+  private readonly events =
+    new Map<string, EventType>();
+
+  public register<T>(
+    event: EventType<T>,
+  ): this {
+    if (this.events.has(event.name)) {
+      throw new Error(
+        `Event '${event.name}' is already registered.`,
+      );
+    }
+
+    this.events.set(event.name, event);
+
+    return this;
+  }
+
+  public get(
+    name: string,
+  ): EventType | undefined {
+    return this.events.get(name);
+  }
+
+  public has(name: string): boolean {
+    return this.events.has(name);
+  }
+
+  public all(): readonly EventType[] {
+    return [...this.events.values()];
+  }
+
+  public clear(): void {
+    this.events.clear();
+  }
+
+  public count(): number {
+    return this.events.size;
+  }
+}
+export * from './EventId';
+export * from './EventType';
+export * from './DomainEvent';
+export * from './EventContext';
+export * from './EventRegistry';
+
+export * from './IEventBus';
+export * from './EventBus';
+export * from './EventDispatcher';
+export * from './AsyncEventQueue';
+export * from './EventEnvelope';
+export * from './EventHandler';
+export * from './EventMetadata';
+export * from './EventMetrics';
+export * from './EventDiagnostics';
+export * from './EventPublisher';
+export * from './EventStore';
+export * from './InMemoryEventStore';
+packages/kernel/
+└── src/
+    └── events/
+        ├── CancellationToken.ts
+        ├── RetryPolicy.ts
+        ├── DeadLetterQueue.ts
+        ├── EventMiddleware.ts
+        ├── EventPipeline.ts
+        └── index.ts
+export class CancellationToken {
+  private cancelled = false;
+
+  public cancel(): void {
+    this.cancelled = true;
+  }
+
+  public get isCancellationRequested(): boolean {
+    return this.cancelled;
+  }
+
+  public throwIfCancellationRequested(): void {
+    if (this.cancelled) {
+      throw new Error('Event processing cancelled.');
+    }
+  }
+}
+export interface RetryPolicy {
+  readonly maxAttempts: number;
+  readonly delayMs: number;
+}
+
+export const NoRetryPolicy: RetryPolicy = Object.freeze({
+  maxAttempts: 1,
+  delayMs: 0,
+});
+
+export const DefaultRetryPolicy: RetryPolicy = Object.freeze({
+  maxAttempts: 3,
+  delayMs: 100,
+});
+import type { EventEnvelope } from './EventEnvelope';
+
+export interface DeadLetterRecord {
+  readonly envelope: EventEnvelope;
+  readonly error: Error;
+  readonly failedAt: Date;
+  readonly attempts: number;
+}
+
+export class DeadLetterQueue {
+  private readonly records: DeadLetterRecord[] = [];
+
+  public add(
+    envelope: EventEnvelope,
+    error: Error,
+    attempts: number,
+  ): void {
+    this.records.push({
+      envelope,
+      error,
+      attempts,
+      failedAt: new Date(),
+    });
+  }
+
+  public all(): readonly DeadLetterRecord[] {
+    return [...this.records];
+  }
+
+  public clear(): void {
+    this.records.length = 0;
+  }
+
+  public count(): number {
+    return this.records.length;
+  }
+}
+import type { EventEnvelope } from './EventEnvelope';
+
+export interface EventMiddleware {
+  invoke(
+    envelope: EventEnvelope,
+    next: () => Promise<void>,
+  ): Promise<void>;
+}
+import type { EventEnvelope } from './EventEnvelope';
+import type { EventMiddleware } from './EventMiddleware';
+
+export class EventPipeline {
+  private readonly middleware: EventMiddleware[] = [];
+
+  public use(
+    middleware: EventMiddleware,
+  ): this {
+    this.middleware.push(middleware);
+    return this;
+  }
+
+  public async execute(
+    envelope: EventEnvelope,
+    terminal: () => Promise<void>,
+  ): Promise<void> {
+    let index = -1;
+
+    const dispatch = async (
+      position: number,
+    ): Promise<void> => {
+      if (position <= index) {
+        throw new Error(
+          'Middleware invoked next() multiple times.',
+        );
+      }
+
+      index = position;
+
+      const current = this.middleware[position];
+
+      if (!current) {
+        await terminal();
+        return;
+      }
+
+      await current.invoke(
+        envelope,
+        () => dispatch(position + 1),
+      );
+    };
+
+    await dispatch(0);
+  }
+
+  public count(): number {
+    return this.middleware.length;
+  }
+}
+private readonly pipeline = new EventPipeline();
+
+private readonly deadLetters =
+  new DeadLetterQueue();
+
+private readonly retryPolicy =
+  DefaultRetryPolicy;
+private async dispatch<T extends IEvent>(
+  envelope: EventEnvelope<T>,
+): Promise<void> {
+  const handlers =
+    (this.handlers.get(
+      envelope.event.name,
+    ) as EventHandler<T>[] | undefined) ?? [];
+
+  await this.pipeline.execute(
+    envelope,
+    async () => {
+      for (const handler of handlers) {
+        let attempt = 0;
+
+        while (attempt < this.retryPolicy.maxAttempts) {
+          try {
+            attempt++;
+
+            await handler.handle(envelope.event);
+
+            this.counters.incrementDispatched();
+
+            break;
+          } catch (error) {
+            if (
+              attempt >=
+              this.retryPolicy.maxAttempts
+            ) {
+              this.counters.incrementFailed();
+
+              this.deadLetters.add(
+                envelope,
+                error as Error,
+                attempt,
+              );
+
+              throw error;
+            }
+          }
+        }
+      }
+    },
+  );
+}
+public use(
+  middleware: EventMiddleware,
+): this {
+  this.pipeline.use(middleware);
+
+  return this;
+}
+public deadLetters() {
+  return this.deadLetters.all();
+}
+packages/kernel/
+└── src/
+    └── events/
+        ├── EventSerializer.ts
+        ├── JsonEventSerializer.ts
+        ├── EventExecutionResult.ts
+        ├── EventBus.ts (updated)
+        ├── KernelEventModule.ts
+        └── index.ts
+export interface EventExecutionResult {
+  readonly succeeded: boolean;
+  readonly attempts: number;
+  readonly durationMs: number;
+  readonly error?: Error;
+}
+
+export const EventExecutionResults = {
+  success(
+    attempts: number,
+    durationMs: number,
+  ): EventExecutionResult {
+    return {
+      succeeded: true,
+      attempts,
+      durationMs,
+    };
+  },
+
+  failure(
+    attempts: number,
+    durationMs: number,
+    error: Error,
+  ): EventExecutionResult {
+    return {
+      succeeded: false,
+      attempts,
+      durationMs,
+      error,
+    };
+  },
+};
+import type { EventEnvelope } from './EventEnvelope';
+
+export interface SerializedEvent {
+  readonly id: string;
+  readonly name: string;
+  readonly version: number;
+  readonly occurredOn: string;
+  readonly publishedAt: string;
+  readonly payload: unknown;
+  readonly metadata: Record<string, unknown>;
+}
+
+export interface EventSerializer {
+  serialize(
+    envelope: EventEnvelope,
+  ): SerializedEvent;
+
+  deserialize(
+    event: SerializedEvent,
+  ): SerializedEvent;
+}
+import type {
+  EventEnvelope,
+} from './EventEnvelope';
+
+import type {
+  EventSerializer,
+  SerializedEvent,
+} from './EventSerializer';
+
+export class JsonEventSerializer
+  implements EventSerializer
+{
+  public serialize(
+    envelope: EventEnvelope,
+  ): SerializedEvent {
+    return {
+      id: envelope.event.id,
+      name: envelope.event.name,
+      version: envelope.event.version,
+      occurredOn:
+        envelope.event.occurredOn.toISOString(),
+      publishedAt:
+        envelope.publishedAt.toISOString(),
+      payload:
+        (envelope.event as { payload?: unknown })
+          .payload ?? {},
+      metadata: {
+        ...(envelope.metadata.tags ?? {}),
+      },
+    };
+  }
+
+  public deserialize(
+    event: SerializedEvent,
+  ): SerializedEvent {
+    return event;
+  }
+}
+import type {
+  ServiceCollection,
+} from '../container';
+
+import {
+  EventBus,
+  InMemoryEventStore,
+  JsonEventSerializer,
+} from './index';
+
+export class KernelEventModule {
+  public readonly name = 'Kernel.Events';
+
+  public configure(
+    services: ServiceCollection,
+  ): void {
+    services.addSingleton(
+      InMemoryEventStore,
+      InMemoryEventStore,
+    );
+
+    services.addSingleton(
+      JsonEventSerializer,
+      JsonEventSerializer,
+    );
+
+    services.addSingleton(
+      EventBus,
+      EventBus,
+    );
+  }
+}
+import {
+  EventExecutionResults,
+  type EventExecutionResult,
+} from './EventExecutionResult';
+public async execute<T extends IEvent>(
+  envelope: EventEnvelope<T>,
+): Promise<EventExecutionResult> {
+  const started = performance.now();
+
+  let attempts = 0;
+
+  try {
+    await this.dispatch(envelope);
+
+    attempts = 1;
+
+    return EventExecutionResults.success(
+      attempts,
+      performance.now() - started,
+    );
+  } catch (error) {
+    attempts = this.retryPolicy.maxAttempts;
+
+    return EventExecutionResults.failure(
+      attempts,
+      performance.now() - started,
+      error as Error,
+    );
+  }
+}
+await this.store.append(envelope);
+
+await this.queue.enqueue(envelope);
+
+// fire-and-forget metrics hook for future telemetry
+void this.execute(envelope);
+export * from './EventId';
+export * from './EventType';
+export * from './DomainEvent';
+
+export * from './EventContext';
+export * from './EventEnvelope';
+
+export * from './IEvent';
+export * from './IEventBus';
+
+export * from './EventHandler';
+export * from './EventPublisher';
+
+export * from './EventRegistry';
+
+export * from './EventPipeline';
+export * from './EventMiddleware';
+
+export * from './EventDispatcher';
+
+export * from './CancellationToken';
+export * from './RetryPolicy';
+
+export * from './DeadLetterQueue';
+
+export * from './EventExecutionResult';
+
+export * from './EventSerializer';
+export * from './JsonEventSerializer';
+
+export * from './EventStore';
+export * from './InMemoryEventStore';
+
+export * from './EventMetrics';
+export * from './EventDiagnostics';
+
+export * from './KernelEventModule';
+
+export * from './EventBus';
+packages/kernel/
+└── src/
+    ├── core/
+    │   └── Clock.ts
+    ├── events/
+    │   ├── IEvent.ts (updated)
+    │   ├── EventBus.ts (refactored)
+    │   ├── JsonEventSerializer.ts (updated)
+    │   └── KernelEventModule.ts (updated)
+    └── KernelBuilder.ts (updated)
+export interface Clock {
+  now(): Date;
+  timestamp(): number;
+}
+
+export class SystemClock implements Clock {
+  public now(): Date {
+    return new Date();
+  }
+
+  public timestamp(): number {
+    return Date.now();
+  }
+}
+import { EventId } from './EventId';
+import { EventType } from './EventType';
+
+export interface IEvent<TPayload = unknown> {
+  readonly id: EventId;
+
+  readonly type: EventType<TPayload>;
+
+  readonly payload: Readonly<TPayload>;
+
+  readonly occurredOn: Date;
+
+  readonly version: number;
+
+  readonly name: string;
+}
+import type {
+  EventEnvelope,
+} from './EventEnvelope';
+
+import type {
+  EventSerializer,
+  SerializedEvent,
+} from './EventSerializer';
+
+export class JsonEventSerializer
+  implements EventSerializer
+{
+  public serialize(
+    envelope: EventEnvelope,
+  ): SerializedEvent {
+    return {
+      id: envelope.event.id.toString(),
+      name: envelope.event.name,
+      version: envelope.event.version,
+      occurredOn:
+        envelope.event.occurredOn.toISOString(),
+      publishedAt:
+        envelope.publishedAt.toISOString(),
+      payload: envelope.event.payload,
+      metadata: {
+        ...(envelope.metadata.tags ?? {}),
+      },
+    };
+  }
+
+  public deserialize(
+    event: SerializedEvent,
+  ): SerializedEvent {
+    return event;
+  }
+}
+constructor(
+  private readonly store: EventStore =
+    new InMemoryEventStore(),
+  private readonly clock: Clock =
+    new SystemClock(),
+) {}
+public async publish<T extends IEvent>(
+  event: T,
+  metadata: EventMetadata = {},
+): Promise<void> {
+
+  this.counters.incrementPublished();
+
+  const envelope: EventEnvelope<T> = {
+    event,
+    metadata,
+    publishedAt: this.clock.now(),
+  };
+
+  await this.store.append(envelope);
+
+  await this.queue.enqueue(envelope);
+}
+import { SystemClock } from '../core/Clock';
+
+...
+
+services.addSingleton(
+  SystemClock,
+  SystemClock,
+);
+builder.addModule(
+  new KernelEventModule(),
+);
+git checkout -b develop
+git push -u origin develop
