@@ -1,0 +1,11 @@
+{
+  "name": "@authors-forge/kernel",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {"typecheck":"tsc --noEmit","test":"vitest run"},
+  "dependencies": {"@authors-forge/core":"workspace:*"},
+  "devDependencies": {"typescript":"5.9.2","vitest":"3.2.4","@types/node":"24.3.0"}
+}
