@@ -1,0 +1,21 @@
+.writing-studio { min-height:100vh; background:#f7f3ed; color:#181614; }
+.writing-toolbar { height:68px; border-bottom:1px solid #e4ddd4; background:#fffdfa; display:flex; align-items:center; gap:18px; padding:0 28px; position:sticky; top:0; z-index:5; }
+.writing-toolbar>a { color:#5f5750; text-decoration:none; font-size:12px; margin-right:auto; }
+.save-state { color:#887d74; font-size:11px; }
+.writing-layout { display:grid; grid-template-columns:230px minmax(0,760px) 270px; gap:28px; max-width:1350px; margin:0 auto; padding:34px 28px 80px; }
+.manuscript-outline,.forge-context { padding-top:8px; }
+.manuscript-outline h2,.forge-context h2 { font:600 20px 'Playfair Display',serif; margin:8px 0 18px; }
+.outline-item,.outline-add { width:100%; text-align:left; border:0; padding:11px 10px; border-radius:5px; background:transparent; font-size:11px; }
+.outline-item.active { background:#eaddd2; color:#8f4f31; }
+.outline-add { margin-top:8px; color:#8a7d73; }
+.editor-column { background:#fffdfa; min-height:800px; border:1px solid #e4ddd4; padding:72px 82px; box-shadow:0 14px 45px rgba(40,28,18,.06); }
+.chapter-title { width:100%; border:0; outline:0; background:transparent; font:600 38px 'Playfair Display',serif; margin-bottom:34px; color:#181614; }
+.manuscript-editor { width:100%; min-height:620px; resize:none; border:0; outline:0; background:transparent; color:#332d28; font:18px/1.9 Georgia,serif; }
+.word-count { text-align:right; color:#9a9088; font-size:10px; }
+.forge-context { border-left:1px solid #e4ddd4; padding-left:22px; }
+.forge-context>p { color:#766f68; font-size:11px; line-height:1.7; }
+.context-card { display:grid; gap:4px; margin-top:16px; padding:13px; border:1px solid #e4ddd4; background:#fffdfa; font-size:10px; }
+.context-card strong { color:#8f4f31; text-transform:uppercase; letter-spacing:1px; font-size:8px; }
+.context-card span { color:#5f5750; }
+@media (max-width:1050px) { .writing-layout { grid-template-columns:180px minmax(0,1fr); } .forge-context { display:none; } }
+@media (max-width:700px) { .writing-layout { display:block; padding:16px; } .manuscript-outline { display:none; } .editor-column { padding:40px 24px; min-height:calc(100vh - 100px); } .chapter-title { font-size:30px; } .manuscript-editor { font-size:17px; } .save-state { display:none; } }
